@@ -17,6 +17,8 @@ import {
   getDocumentById,
   replaceDocument,
   getDocumentVersions,
+  deleteDocument,
+  downloadDocument
 } from "../services/document.service.js";
 
 export async function uploadDocumentController(
@@ -166,6 +168,83 @@ export async function getDocumentVersionsController(
       success: true,
       data: result,
     });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+export async function deleteDocumentController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    if (!req.user) {
+      throw new AppError(
+        "Authentication required",
+        401,
+      );
+    }
+
+    const documentId =
+      documentIdSchema.parse(req.params.id);
+
+    const result = await deleteDocument(
+      req.user.userId,
+      documentId,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Document deleted successfully",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+export async function downloadDocumentController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    if (!req.user) {
+      throw new AppError(
+        "Authentication required",
+        401,
+      );
+    }
+
+    const documentId =
+      documentIdSchema.parse(req.params.id);
+
+    const result = await downloadDocument(
+      req.user.userId,
+      documentId,
+    );
+
+    res.attachment(result.fileName);
+
+    res.setHeader(
+      "Content-Type",
+      "application/pdf",
+    );
+
+    res.setHeader(
+      "Cache-Control",
+      "private, no-store",
+    );
+
+    res.setHeader(
+      "Content-Length",
+      result.fileData.length,
+    );
+
+    res.status(200).send(result.fileData);
   } catch (error) {
     next(error);
   }

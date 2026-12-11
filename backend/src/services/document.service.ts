@@ -396,3 +396,137 @@ export async function getDocumentVersions(
     ),
   };
 }
+
+
+export async function deleteDocument(
+  userId: string,
+  documentId: string,
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      // Verify ownership and lock the document.
+      const documents = await tx.$queryRaw<
+        { id: string }[]
+      >`
+        SELECT "id"
+        FROM "Document"
+        WHERE "id" = ${documentId}
+          AND "userId" = ${userId}
+        FOR UPDATE
+      `;
+
+      if (documents.length === 0) {
+        throw new AppError(
+          "Document not found",
+          404,
+        );
+      }
+
+      // Delete conversations containing information
+      // cited from any version of this document.
+      const deletedConversations =
+        await tx.conversation.deleteMany({
+          where: {
+            userId,
+            messages: {
+              some: {
+                citations: {
+                  some: {
+                    chunk: {
+                      documentVersion: {
+                        documentId,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+
+      // Remove the active version reference before
+      // cascading deletion of document versions.
+      await tx.document.update({
+        where: {
+          id: documentId,
+        },
+        data: {
+          activeVersionId: null,
+        },
+      });
+
+      // Prisma cascade relations remove versions,
+      // PDF bytes, chunks, embeddings and citations.
+      await tx.document.delete({
+        where: {
+          id: documentId,
+        },
+      });
+
+      return {
+        documentId,
+        deleted: true,
+        deletedConversations:
+          deletedConversations.count,
+      };
+    },
+    {
+      maxWait: 10_000,
+      timeout: 30_000,
+    },
+  );
+}
+
+
+export async function downloadDocument(
+  userId: string,
+  documentId: string,
+) {
+  const document = await prisma.document.findFirst({
+    where: {
+      id: documentId,
+      userId,
+    },
+    select: {
+      id: true,
+      activeVersion: {
+        select: {
+          id: true,
+          documentId: true,
+          fileName: true,
+          mimeType: true,
+          fileData: true,
+          status: true,
+          version: true,
+        },
+      },
+    },
+  });
+
+  if (!document) {
+    throw new AppError(
+      "Document not found",
+      404,
+    );
+  }
+
+  const version = document.activeVersion;
+
+  if (
+    !version ||
+    version.documentId !== documentId ||
+    version.status !== "READY"
+  ) {
+    throw new AppError(
+      "No active document version available",
+      404,
+    );
+  }
+
+  return {
+    fileName: version.fileName,
+    mimeType: version.mimeType,
+    fileData: Buffer.from(version.fileData),
+    version: version.version,
+  };
+}

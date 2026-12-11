@@ -10,6 +10,8 @@ import {
   getDocumentController,
   replaceDocumentController,
   getDocumentVersionsController,
+  deleteDocumentController,
+  downloadDocumentController
 } from "../controllers/document.controller.js";
 
 const router = Router();
@@ -46,5 +48,13 @@ router.post(
 );
 
 router.get("/:id/versions", getDocumentVersionsController);
+router.delete(
+  "/:id",
+  deleteDocumentController,
+);
+router.get(
+  "/:id/download",
+  downloadDocumentController,
+);
 
 export default router;
