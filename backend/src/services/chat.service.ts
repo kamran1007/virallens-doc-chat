@@ -186,7 +186,12 @@ export async function askQuestion(
         messageId: assistantMessage.id,
         createdAt: assistantMessage.createdAt,
       };
-    }
+    },
+     {
+    maxWait: 10000,
+    timeout: 30000,
+  }
+    
   );
 
   return {

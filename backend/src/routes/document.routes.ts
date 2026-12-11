@@ -8,6 +8,8 @@ import {
   uploadDocumentController,
   getDocumentsController,
   getDocumentController,
+  replaceDocumentController,
+  getDocumentVersionsController,
 } from "../controllers/document.controller.js";
 
 const router = Router();
@@ -30,11 +32,19 @@ router.post(
   "/upload",
   uploadLimiter,
   upload.single("file"),
-  uploadDocumentController
+  uploadDocumentController,
 );
 
 router.get("/", getDocumentsController);
 
 router.get("/:id", getDocumentController);
+router.post(
+  "/:id/versions",
+  uploadLimiter,
+  upload.single("file"),
+  replaceDocumentController,
+);
+
+router.get("/:id/versions", getDocumentVersionsController);
 
 export default router;

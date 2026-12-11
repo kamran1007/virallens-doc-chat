@@ -1,3 +1,4 @@
+
 import { randomUUID } from "node:crypto";
 
 import { prisma } from "../config/db.js";
@@ -39,16 +40,24 @@ export async function ingestDocument(input: IngestionInput) {
     // 4. Store chunks and activate the version atomically.
     await prisma.$transaction(
       async (tx) => {
-        const document = await tx.document.findFirst({
-          where: {
-            id: documentId,
-            userId,
-          },
-          select: {
-            id: true,
-            activeVersionId: true,
-          },
-        });
+        // Lock the document to prevent concurrent activation
+        // or deletion while ingestion is being finalized.
+        const documents = await tx.$queryRaw<
+          {
+            id: string;
+            activeVersionId: string | null;
+          }[]
+        >`
+          SELECT
+            "id",
+            "activeVersionId"
+          FROM "Document"
+          WHERE "id" = ${documentId}
+            AND "userId" = ${userId}
+          FOR UPDATE
+        `;
+
+        const document = documents[0];
 
         if (!document) {
           throw new AppError("Document not found", 404);
@@ -60,12 +69,48 @@ export async function ingestDocument(input: IngestionInput) {
             documentId,
             status: "PROCESSING",
           },
+          select: {
+            id: true,
+            version: true,
+          },
         });
 
         if (!version) {
-          throw new AppError("Document version is unavailable", 409);
+          throw new AppError(
+            "Document version is unavailable",
+            409,
+          );
         }
 
+        // 5. Prevent older versions from replacing newer ones.
+        if (document.activeVersionId) {
+          const activeVersion =
+            await tx.documentVersion.findFirst({
+              where: {
+                id: document.activeVersionId,
+                documentId,
+              },
+              select: {
+                version: true,
+              },
+            });
+
+          if (!activeVersion) {
+            throw new AppError(
+              "Invalid active document version",
+              409,
+            );
+          }
+
+          if (activeVersion.version >= version.version) {
+            throw new AppError(
+              "A newer document version is already active",
+              409,
+            );
+          }
+        }
+
+        // 6. Store document chunks and embeddings.
         for (const [index, chunk] of chunks.entries()) {
           const vector = `[${embeddings[index].join(",")}]`;
 
@@ -91,6 +136,7 @@ export async function ingestDocument(input: IngestionInput) {
           `;
         }
 
+        // 7. Mark the new version as ready.
         await tx.documentVersion.update({
           where: {
             id: versionId,
@@ -102,22 +148,40 @@ export async function ingestDocument(input: IngestionInput) {
           },
         });
 
-        // Only activate the initial version.
-        // Replacement logic will be implemented separately.
-        const activated = await tx.document.updateMany({
+        // 8. Invalidate conversations citing older versions.
+        if (document.activeVersionId) {
+          await tx.conversation.deleteMany({
+            where: {
+              userId,
+              messages: {
+                some: {
+                  citations: {
+                    some: {
+                      chunk: {
+                        documentVersion: {
+                          documentId,
+                          id: {
+                            not: versionId,
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          });
+        }
+
+        // 9. Activate the newly processed version.
+        await tx.document.update({
           where: {
             id: documentId,
-            userId,
-            activeVersionId: null,
           },
           data: {
             activeVersionId: versionId,
           },
         });
-
-        if (activated.count !== 1) {
-          throw new AppError("Document already has an active version", 409);
-        }
       },
       {
         maxWait: 10_000,
@@ -133,9 +197,10 @@ export async function ingestDocument(input: IngestionInput) {
       status: "READY" as const,
     };
   } catch (error) {
-    // Do not expose provider errors or document contents.
     const message =
-      error instanceof AppError ? error.message : "Document processing failed";
+      error instanceof AppError
+        ? error.message
+        : "Document processing failed";
 
     try {
       await prisma.documentVersion.updateMany({
@@ -160,14 +225,11 @@ export async function ingestDocument(input: IngestionInput) {
       throw error;
     }
 
-    if (process.env.NODE_ENV === "development") {
-      console.error("Document ingestion failed:", error);
-    } else {
-      console.error(
-        "Document ingestion failed:",
-        error instanceof Error ? error.name : "UnknownError",
-      );
-    }
+    // Avoid logging document contents or provider credentials.
+    console.error(
+      "Document ingestion failed:",
+      error instanceof Error ? error.name : "UnknownError",
+    );
 
     throw new AppError(message, 500);
   }

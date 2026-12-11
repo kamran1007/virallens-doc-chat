@@ -176,3 +176,223 @@ export async function getDocumentById(
 
   return document;
 }
+
+interface ReplaceDocumentInput {
+  userId: string;
+  documentId: string;
+  file: Express.Multer.File;
+}
+
+export async function replaceDocument(
+  input: ReplaceDocumentInput
+) {
+  const {
+    userId,
+    documentId,
+    file,
+  } = input;
+
+  if (!file.buffer || file.buffer.length === 0) {
+    throw new AppError("Empty file", 400);
+  }
+
+  if (
+    file.buffer.subarray(0, 5).toString() !== "%PDF-"
+  ) {
+    throw new AppError("Invalid PDF file", 400);
+  }
+
+  const fileHash = createHash("sha256")
+    .update(file.buffer)
+    .digest("hex");
+
+  const fileName =
+    file.originalname
+      .replace(/\\/g, "/")
+      .split("/")
+      .pop()
+      ?.slice(0, 255) || "document.pdf";
+
+  const createdVersion = await prisma.$transaction(
+    async (tx) => {
+      // Serialize version number allocation.
+      const documents = await tx.$queryRaw<
+        {
+          id: string;
+          name: string;
+          activeVersionId: string | null;
+        }[]
+      >`
+        SELECT
+          "id",
+          "name",
+          "activeVersionId"
+        FROM "Document"
+        WHERE "id" = ${documentId}
+          AND "userId" = ${userId}
+        FOR UPDATE
+      `;
+
+      const document = documents[0];
+
+      if (!document) {
+        throw new AppError(
+          "Document not found",
+          404
+        );
+      }
+
+      const processingVersion =
+        await tx.documentVersion.findFirst({
+          where: {
+            documentId,
+            status: "PROCESSING",
+          },
+          select: {
+            id: true,
+          },
+        });
+
+      if (processingVersion) {
+        throw new AppError(
+          "Another document version is being processed",
+          409
+        );
+      }
+
+      // Reject identical active PDF uploads.
+      if (document.activeVersionId) {
+        const activeVersion =
+          await tx.documentVersion.findUnique({
+            where: {
+              id: document.activeVersionId,
+            },
+            select: {
+              fileHash: true,
+            },
+          });
+
+        if (activeVersion?.fileHash === fileHash) {
+          throw new AppError(
+            "This PDF is identical to the active version",
+            409
+          );
+        }
+      }
+
+      const latestVersion =
+        await tx.documentVersion.findFirst({
+          where: {
+            documentId,
+          },
+          orderBy: {
+            version: "desc",
+          },
+          select: {
+            version: true,
+          },
+        });
+
+      const nextVersion =
+        (latestVersion?.version ?? 0) + 1;
+
+      const version =
+        await tx.documentVersion.create({
+          data: {
+            documentId,
+            version: nextVersion,
+            fileName,
+            mimeType: "application/pdf",
+            fileSize: file.size,
+            fileHash,
+            fileData: new Uint8Array(file.buffer),
+            status: "PROCESSING",
+          },
+          select: {
+            id: true,
+            version: true,
+          },
+        });
+
+      return {
+        ...version,
+        documentName: document.name,
+      };
+    }
+  );
+
+  const result = await ingestDocument({
+    documentId,
+    versionId: createdVersion.id,
+    userId,
+    buffer: file.buffer,
+  });
+
+  return {
+    id: documentId,
+    name: createdVersion.documentName,
+    fileName,
+    version: createdVersion.version,
+    ...result,
+  };
+}
+
+export async function getDocumentVersions(
+  userId: string,
+  documentId: string
+) {
+  const document = await prisma.document.findFirst({
+    where: {
+      id: documentId,
+      userId,
+    },
+    select: {
+      id: true,
+      name: true,
+      activeVersionId: true,
+
+      versions: {
+        orderBy: {
+          version: "desc",
+        },
+        select: {
+          id: true,
+          version: true,
+          fileName: true,
+          fileSize: true,
+          pageCount: true,
+          status: true,
+          error: true,
+          createdAt: true,
+
+          _count: {
+            select: {
+              chunks: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!document) {
+    throw new AppError(
+      "Document not found",
+      404
+    );
+  }
+
+  return {
+    id: document.id,
+    name: document.name,
+    activeVersionId: document.activeVersionId,
+
+    versions: document.versions.map(
+      (version) => ({
+        ...version,
+        isActive:
+          version.id === document.activeVersionId,
+      })
+    ),
+  };
+}

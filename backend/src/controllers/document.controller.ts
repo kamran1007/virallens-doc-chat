@@ -15,6 +15,8 @@ import {
   uploadDocument,
   getDocuments,
   getDocumentById,
+  replaceDocument,
+  getDocumentVersions,
 } from "../services/document.service.js";
 
 export async function uploadDocumentController(
@@ -94,6 +96,75 @@ export async function getDocumentController(
     res.status(200).json({
       success: true,
       data: document,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function replaceDocumentController(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.user) {
+      throw new AppError(
+        "Authentication required",
+        401
+      );
+    }
+
+    if (!req.file) {
+      throw new AppError(
+        "PDF file is required",
+        400
+      );
+    }
+
+    const documentId =
+      documentIdSchema.parse(req.params.id);
+
+    const result = await replaceDocument({
+      userId: req.user.userId,
+      documentId,
+      file: req.file,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: "Document version uploaded successfully",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getDocumentVersionsController(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    if (!req.user) {
+      throw new AppError(
+        "Authentication required",
+        401
+      );
+    }
+
+    const documentId =
+      documentIdSchema.parse(req.params.id);
+
+    const result = await getDocumentVersions(
+      req.user.userId,
+      documentId
+    );
+
+    res.status(200).json({
+      success: true,
+      data: result,
     });
   } catch (error) {
     next(error);
