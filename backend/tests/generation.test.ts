@@ -67,7 +67,7 @@ function mockResponse(
             citations: [
               {
                 sourceId: 1,
-                quote: "Manager 4300 900",
+                lineIds: [3],
               },
             ],
             ...overrides,
@@ -83,7 +83,7 @@ describe("RAG generation security", () => {
     createCompletion.mockReset();
   });
 
-  it("accepts valid contiguous quotations", async () => {
+  it("accepts valid evidence lines", async () => {
     createCompletion.mockResolvedValue(
       mockResponse()
     );
@@ -100,13 +100,13 @@ describe("RAG generation security", () => {
     );
   });
 
-  it("rejects fabricated quotations after one retry", async () => {
+  it("rejects nonexistent line IDs after one retry", async () => {
     createCompletion.mockResolvedValue(
       mockResponse({
         citations: [
           {
             sourceId: 1,
-            quote: "Manager 9999 900",
+            lineIds: [999],
           },
         ],
       })
@@ -122,13 +122,13 @@ describe("RAG generation security", () => {
     expect(createCompletion).toHaveBeenCalledTimes(2);
   });
 
-  it("rejects non-contiguous quotations", async () => {
+  it("marks omitted lines explicitly", async () => {
     createCompletion.mockResolvedValue(
       mockResponse({
         citations: [
           {
             sourceId: 1,
-            quote: "Grade Hotel Meals\nManager 4300 900",
+            lineIds: [1, 3],
           },
         ],
       })
@@ -139,21 +139,21 @@ describe("RAG generation security", () => {
       [chunk]
     );
 
-    expect(result.supported).toBe(false);
-    expect(result.citations).toEqual([]);
+    expect(result.supported).toBe(true);
+    expect(result.citations[0].excerpt).toBe("Grade Hotel Meals\n\n[...]\n\nManager 4300 900");
   });
 
-  it("accepts separate valid quotations from one chunk", async () => {
+  it("merges separate valid line selections from one chunk", async () => {
     createCompletion.mockResolvedValue(
       mockResponse({
         citations: [
           {
             sourceId: 1,
-            quote: "Grade Hotel Meals",
+            lineIds: [1],
           },
           {
             sourceId: 1,
-            quote: "Manager 4300 900",
+            lineIds: [3],
           },
         ],
       })
@@ -176,14 +176,14 @@ describe("RAG generation security", () => {
     );
   });
 
-  it("recovers from an invalid quotation on retry", async () => {
+  it("recovers from an invalid line ID on retry", async () => {
     createCompletion
       .mockResolvedValueOnce(
         mockResponse({
           citations: [
             {
               sourceId: 1,
-              quote: "Invented evidence",
+              lineIds: [999],
             },
           ],
         })
@@ -205,7 +205,7 @@ describe("RAG generation security", () => {
         citations: [
           {
             sourceId: 999,
-            quote: "Manager 4300 900",
+            lineIds: [3],
           },
         ],
       })
