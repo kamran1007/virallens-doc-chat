@@ -1,3 +1,43 @@
+## Application Demo
+
+Watch the complete application walkthrough, including
+PDF upload, document summarization, grounded question
+answering, source citations, numerical reasoning,
+document versioning and security features.
+
+[Watch Demo Video](https://1drv.ms/v/c/1c17a2b250ad6492/IQDPzSbLbQxuT6GgBEwKPyKPAZ_XPnwWhgl35wv6j0CpMbo?e=1GH1s6)
+## Application Screenshots
+
+### 1. Authentication
+
+Secure user authentication with registration and login.
+
+![Authentication](docs/screenshots/LoginScreen.png)
+
+### 2. Document Upload
+
+PDF upload, text extraction and document processing.
+
+![Document Upload](docs/screenshots/Uploaddoc.png)
+
+### 3. Document Question Answering
+
+Evidence-grounded responses with source citations.
+
+![Question Answering](docs/screenshots/AskQuestion.png)
+
+### 4. Document Summarization
+
+Structured summaries using intent-based document retrieval.
+
+![Document Summary](docs/screenshots/summarize.png)
+
+### 5. Document Version Management
+
+Document replacement and version history.
+
+![Document Versioning](docs/screenshots/documentversion.png)
+
 # ViralLens — Chat with Documents
 
 A full-stack document question-answering application built using Retrieval-Augmented Generation (RAG). Users can upload PDF documents, ask natural-language questions, receive evidence-grounded answers with page-level citations, and manage document versions and conversation history.
