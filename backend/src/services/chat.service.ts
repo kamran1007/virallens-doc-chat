@@ -3,7 +3,12 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 
-import { retrieveRelevantChunks } from "../rag/retrieval.js";
+import {
+  retrieveRelevantChunks,
+  retrieveSummaryChunks,
+} from "../rag/retrieval.js";
+
+import { detectRagIntent } from "../rag/intent.js";
 import { generateAnswer } from "../rag/generation.js";
 
 import type {
@@ -68,18 +73,42 @@ export async function askQuestion(
   }
 
   // Retrieve relevant document evidence.
-  const chunks = await retrieveRelevantChunks({
-    userId,
-    question,
-    documentIds,
-    topK: 6,
-  });
+  // Determine the retrieval strategy.
+const intent = detectRagIntent(question);
 
-  // Generate a grounded answer.
-  const generated = await generateAnswer(
-    question,
-    chunks
-  );
+const summary =
+  intent === "DOCUMENT_SUMMARY"
+    ? await retrieveSummaryChunks({
+        userId,
+        documentIds,
+      })
+    : null;
+
+// Retrieve evidence using the appropriate strategy.
+const chunks = summary
+  ? summary.chunks
+  : await retrieveRelevantChunks({
+      userId,
+      question,
+      documentIds,
+      topK: 6,
+    });
+
+// Generate a grounded answer.
+const generated = await generateAnswer(
+  question,
+  chunks,
+);
+
+// Disclose partial document coverage.
+if (summary?.sampled && generated.supported) {
+  generated.answer =
+    `**Document overview** — Based on ` +
+    `${summary.chunks.length} representative chunks ` +
+    `out of ${summary.totalChunks} available chunks. ` +
+    `Some details may not be covered.\n\n` +
+    generated.answer;
+}
 
   // Save messages and citations atomically.
   const saved = await prisma.$transaction(
